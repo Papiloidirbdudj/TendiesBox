@@ -213,7 +213,7 @@ jobs:
           zip -r TendiesBox.ipa Payload
 
       - name: Upload IPA
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: TendiesBox-ipa
           path: TendiesBox.ipa
