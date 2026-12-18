@@ -1,0 +1,219 @@
+name: Build TendiesBox
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Create Swift files
+        run: |
+          cat > TendiesBoxApp.swift << 'EOF'
+          import SwiftUI
+
+          @main
+          struct TendiesBoxApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      ContentView()
+                  }
+              }
+          }
+          EOF
+
+          cat > ContentView.swift << 'EOF'
+          import SwiftUI
+
+          struct DownloadedItem: Identifiable {
+              let id = UUID()
+              let name: String
+              let url: URL
+              let kind: String
+          }
+
+          struct ContentView: View {
+              @State private var urlString = ""
+              @State private var items: [DownloadedItem] = []
+              @State private var status = "Вставь ссылку и нажми Скачать"
+
+              var body: some View {
+                  TabView {
+                      downloadTab
+                          .tabItem { Label("Обои", systemImage: "photo") }
+                      PasscodeView()
+                          .tabItem { Label("Пароль", systemImage: "lock") }
+                  }
+              }
+
+              var downloadTab: some View {
+                  NavigationView {
+                      VStack(spacing: 16) {
+                          TextField("https://.../file.tendies", text: $urlString)
+                              .textFieldStyle(RoundedBorderTextFieldStyle())
+                              .autocapitalization(.none)
+                              .padding(.horizontal)
+
+                          Button("Скачать") {
+                              download()
+                          }
+                          .buttonStyle(.borderedProminent)
+
+                          Text(status).font(.caption).foregroundColor(.gray)
+
+                          List(items) { item in
+                              VStack(alignment: .leading, spacing: 6) {
+                                  Text(item.name).font(.headline)
+                                  Text(item.kind).font(.caption).foregroundColor(.secondary)
+                                  Button("Открыть в AirCard / Поделиться") {
+                                      share(item.url)
+                                  }
+                                  .font(.caption)
+                              }
+                          }
+                      }
+                      .navigationTitle("TendiesBox")
+                      .onAppear(perform: loadSaved)
+                  }
+              }
+
+              func download() {
+                  guard let url = URL(string: urlString) else {
+                      status = "Некорректная ссылка"
+                      return
+                  }
+                  status = "Скачивание..."
+                  URLSession.shared.downloadTask(with: url) { tempURL, _, error in
+                      guard let tempURL = tempURL else {
+                          DispatchQueue.main.async { status = "Ошибка: \(error?.localizedDescription ?? "")" }
+                          return
+                      }
+                      let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                      let name = url.lastPathComponent.isEmpty ? "file.tendies" : url.lastPathComponent
+                      let dest = docs.appendingPathComponent(name)
+                      try? FileManager.default.removeItem(at: dest)
+                      try? FileManager.default.moveItem(at: tempURL, to: dest)
+                      DispatchQueue.main.async {
+                          status = "Скачано: \(name)"
+                          items.append(DownloadedItem(name: name, url: dest, kind: name.contains("pass") ? "passcode" : "tendies"))
+                      }
+                  }.resume()
+              }
+
+              func share(_ url: URL) {
+                  let av = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                  UIApplication.shared.windows.first?.rootViewController?.present(av, animated: true)
+              }
+
+              func loadSaved() {
+                  let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                  if let files = try? FileManager.default.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil) {
+                      items = files.map { DownloadedItem(name: $0.lastPathComponent, url: $0, kind: $0.pathExtension) }
+                  }
+              }
+          }
+          EOF
+
+          cat > PasscodeView.swift << 'EOF'
+          import SwiftUI
+
+          struct PasscodeView: View {
+              @State private var bgURL = ""
+              @State private var bgImage: UIImage?
+              @State private var keys = ["1","2","3","4","5","6","7","8","9","0"]
+              @State private var status = "Вставь ссылку на фон пароля"
+
+              var body: some View {
+                  ZStack {
+                      if let bgImage = bgImage {
+                          Image(uiImage: bgImage).resizable().scaledToFill().ignoresSafeArea()
+                      } else {
+                          Color.black.ignoresSafeArea()
+                      }
+                      VStack(spacing: 16) {
+                          Text("Кастомный пароль").font(.title2).foregroundColor(.white)
+                          TextField("Ссылка на фон", text: $bgURL)
+                              .textFieldStyle(RoundedBorderTextFieldStyle()).padding(.horizontal)
+                          Button("Загрузить фон") { loadBg() }
+                              .buttonStyle(.borderedProminent)
+                          Text(status).font(.caption).foregroundColor(.white.opacity(0.7))
+
+                          LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 16) {
+                              ForEach(keys, id: \.self) { k in
+                                  Button(k) {}
+                                      .frame(width: 70, height: 70)
+                                      .background(Color.white.opacity(0.2))
+                                      .clipShape(Circle())
+                                      .foregroundColor(.white)
+                                      .font(.title)
+                              }
+                          }
+                          Spacer()
+                      }
+                      .padding(.top, 40)
+                  }
+              }
+
+              func loadBg() {
+                  guard let url = URL(string: bgURL) else { status = "Плохая ссылка"; return }
+                  status = "Загрузка..."
+                  URLSession.shared.dataTask(with: url) { data, _, _ in
+                      if let data = data, let img = UIImage(data: data) {
+                          DispatchQueue.main.async {
+                              bgImage = img
+                              status = "Фон загружен"
+                          }
+                      } else {
+                          DispatchQueue.main.async { status = "Не удалось загрузить" }
+                      }
+                  }.resume()
+              }
+          }
+          EOF
+
+          cat > project.yml << 'EOF'
+          name: TendiesBox
+          options:
+            bundleIdPrefix: com.abusegpt
+          targets:
+            TendiesBox:
+              type: application
+              platform: iOS
+              deploymentTarget: "15.0"
+              sources: [TendiesBoxApp.swift, ContentView.swift, PasscodeView.swift]
+              settings:
+                PRODUCT_BUNDLE_IDENTIFIER: com.abusegpt.tendiesbox
+          EOF
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build App
+        run: |
+          xcodebuild -project TendiesBox.xcodeproj -scheme TendiesBox -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build -derivedDataPath build
+
+      - name: Package IPA
+        run: |
+          mkdir Payload
+          cp -r build/Build/Products/Release-iphoneos/TendiesBox.app Payload/
+          zip -r TendiesBox.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v3
+        with:
+          name: TendiesBox-ipa
+          path: TendiesBox.ipa
