@@ -197,6 +197,9 @@ jobs:
               sources: [TendiesBoxApp.swift, ContentView.swift, PasscodeView.swift]
               settings:
                 PRODUCT_BUNDLE_IDENTIFIER: com.abusegpt.tendiesbox
+                GENERATE_INFOPLIST_FILE: YES
+                INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
           EOF
 
       - name: Generate Xcode project
